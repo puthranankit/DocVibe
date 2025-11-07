@@ -25,13 +25,16 @@ export default function App() {
     setUploading(true)
     try {
       const formData = new FormData()
-      files.forEach((file) => formData.append('files', file))
+      files.forEach((file) => formData.append('file', file))
 
       const response = await axios.post('/api/upload', formData, {
         headers: { 'Content-Type': 'multipart/form-data' },
       })
 
-      setResult(`Analysis complete: ${JSON.stringify(response.data, null, 2)}`)
+      // Fetch full analysis result including error details
+      const analysisResponse = await axios.get(`/api/analysis/${response.data.id}`)
+      
+      setResult(`Analysis complete: ${JSON.stringify(analysisResponse.data, null, 2)}`)
     } catch (error) {
       setResult(`Error: ${error instanceof Error ? error.message : 'Unknown error'}`)
     } finally {

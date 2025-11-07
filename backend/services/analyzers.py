@@ -7,8 +7,8 @@ from pathlib import Path
 import openpyxl
 from openpyxl.utils import get_column_letter
 import pandas as pd
+from docx import Document as DocxDocument
 from docx.table import Table as DocxTable
-from docx.document import Document as DocxDocument
 import fitz  # PyMuPDF
 
 
@@ -41,7 +41,7 @@ def analyze_docx(file_path: str) -> dict:
 def _analyze_docx_table(table: DocxTable, table_idx: int) -> dict:
     """Analyze a single Word table for column sum errors"""
     errors = []
-    column_sums = {}
+    column_analysis = {}
 
     try:
         # Extract table data
@@ -52,7 +52,7 @@ def _analyze_docx_table(table: DocxTable, table_idx: int) -> dict:
                 row_data.append(cell.text.strip())
             rows.append(row_data)
 
-        if not rows or len(rows) < 2:
+        if not rows or len(rows) < 3:
             return {
                 "table_index": table_idx,
                 "has_errors": False,
@@ -60,11 +60,31 @@ def _analyze_docx_table(table: DocxTable, table_idx: int) -> dict:
                 "errors": ["Table too small to analyze"],
             }
 
-        # Try to extract numeric columns
+        # Find the "Sum" row (case-insensitive)
+        sum_row_idx = None
+        for idx, row in enumerate(rows):
+            if any("sum" in cell.lower() for cell in row):
+                sum_row_idx = idx
+                break
+
+        if sum_row_idx is None:
+            return {
+                "table_index": table_idx,
+                "has_errors": False,
+                "column_sums": {},
+                "errors": ["No 'Sum' row found in table"],
+            }
+
+        # Analyze each column
         num_cols = len(rows[0])
         for col_idx in range(num_cols):
+            col_header = rows[0][col_idx] if col_idx < len(rows[0]) else f"Col{col_idx}"
+            
+            # Extract numeric values (excluding header and sum row)
             col_data = []
-            for row_idx in range(1, len(rows)):  # Skip header
+            for row_idx in range(1, len(rows)):
+                if row_idx == sum_row_idx:
+                    continue
                 try:
                     val = float(rows[row_idx][col_idx])
                     col_data.append(val)
@@ -72,9 +92,25 @@ def _analyze_docx_table(table: DocxTable, table_idx: int) -> dict:
                     pass
 
             if col_data:
-                col_sum = sum(col_data)
-                col_name = rows[0][col_idx] if col_idx < len(rows[0]) else f"Col{col_idx}"
-                column_sums[col_name] = col_sum
+                calculated_sum = sum(col_data)
+                
+                # Get the stated sum from the Sum row
+                try:
+                    stated_sum = float(rows[sum_row_idx][col_idx])
+                except (ValueError, IndexError):
+                    stated_sum = None
+
+                column_analysis[col_header] = {
+                    "calculated_sum": calculated_sum,
+                    "stated_sum": stated_sum,
+                    "is_correct": stated_sum == calculated_sum if stated_sum is not None else None,
+                }
+
+                # Flag if there's a mismatch
+                if stated_sum is not None and stated_sum != calculated_sum:
+                    errors.append(
+                        f"Column '{col_header}': Expected {calculated_sum}, got {stated_sum}"
+                    )
 
     except Exception as e:
         errors.append(str(e))
@@ -82,7 +118,7 @@ def _analyze_docx_table(table: DocxTable, table_idx: int) -> dict:
     return {
         "table_index": table_idx,
         "has_errors": len(errors) > 0,
-        "column_sums": column_sums,
+        "column_sums": column_analysis,
         "errors": errors,
     }
 
@@ -118,34 +154,65 @@ def _analyze_xlsx_sheet(sheet, sheet_idx: int, sheet_name: str) -> list[dict]:
     """Analyze an Excel sheet for numeric columns and their sums"""
     tables_analysis = []
     errors = []
-    column_sums = {}
+    column_analysis = {}
 
     try:
         # Get all data from sheet
         max_row = sheet.max_row
         max_col = sheet.max_column
 
-        if max_row < 2 or max_col < 1:
+        if max_row < 3 or max_col < 1:
             return [{
                 "table_index": sheet_idx,
                 "has_errors": False,
                 "column_sums": {},
-                "errors": ["Sheet empty or too small"],
+                "errors": ["Sheet too small to analyze"],
+            }]
+
+        # Find the "Sum" row (case-insensitive)
+        sum_row_idx = None
+        for row_idx in range(1, max_row + 1):
+            first_cell = sheet.cell(row_idx, 1).value
+            if first_cell and "sum" in str(first_cell).lower():
+                sum_row_idx = row_idx
+                break
+
+        if sum_row_idx is None:
+            return [{
+                "table_index": sheet_idx,
+                "has_errors": False,
+                "column_sums": {},
+                "errors": ["No 'Sum' row found"],
             }]
 
         # Analyze each column
         for col_idx in range(1, max_col + 1):
-            col_data = []
             col_header = sheet.cell(1, col_idx).value or f"Col{col_idx}"
+            col_data = []
 
+            # Extract numeric values (excluding header and sum row)
             for row_idx in range(2, max_row + 1):
+                if row_idx == sum_row_idx:
+                    continue
                 cell_val = sheet.cell(row_idx, col_idx).value
                 if isinstance(cell_val, (int, float)):
                     col_data.append(cell_val)
 
             if col_data:
-                col_sum = sum(col_data)
-                column_sums[str(col_header)] = col_sum
+                calculated_sum = sum(col_data)
+                stated_sum = sheet.cell(sum_row_idx, col_idx).value
+                
+                if isinstance(stated_sum, (int, float)):
+                    column_analysis[str(col_header)] = {
+                        "calculated_sum": calculated_sum,
+                        "stated_sum": stated_sum,
+                        "is_correct": stated_sum == calculated_sum,
+                    }
+                    
+                    if stated_sum != calculated_sum:
+                        errors.append(
+                            f"Column '{col_header}': Expected {calculated_sum}, got {stated_sum}"
+                        )
 
     except Exception as e:
         errors.append(str(e))
@@ -153,7 +220,7 @@ def _analyze_xlsx_sheet(sheet, sheet_idx: int, sheet_name: str) -> list[dict]:
     tables_analysis.append({
         "table_index": sheet_idx,
         "has_errors": len(errors) > 0,
-        "column_sums": column_sums,
+        "column_sums": column_analysis,
         "errors": errors,
     })
 
@@ -201,11 +268,11 @@ def analyze_pdf(file_path: str) -> dict:
 def _analyze_pdf_table(table, page_idx: int, table_idx: int) -> dict:
     """Analyze a single PDF table (best-effort)"""
     errors = []
-    column_sums = {}
+    column_analysis = {}
 
     try:
         rows = table.extract()
-        if not rows or len(rows) < 2:
+        if not rows or len(rows) < 3:
             return {
                 "table_index": f"p{page_idx}_t{table_idx}",
                 "has_errors": False,
@@ -213,11 +280,30 @@ def _analyze_pdf_table(table, page_idx: int, table_idx: int) -> dict:
                 "errors": ["Table too small"],
             }
 
-        # Try to extract numeric columns
+        # Find the "Sum" row (case-insensitive)
+        sum_row_idx = None
+        for idx, row in enumerate(rows):
+            if any("sum" in str(cell).lower() for cell in row):
+                sum_row_idx = idx
+                break
+
+        if sum_row_idx is None:
+            return {
+                "table_index": f"p{page_idx}_t{table_idx}",
+                "has_errors": False,
+                "column_sums": {},
+                "errors": ["No 'Sum' row found"],
+            }
+
+        # Extract numeric columns and check sums
         num_cols = len(rows[0])
         for col_idx in range(num_cols):
             col_data = []
+            col_name = str(rows[0][col_idx]) if col_idx < len(rows[0]) else f"Col{col_idx}"
+            
             for row_idx in range(1, len(rows)):
+                if row_idx == sum_row_idx:
+                    continue
                 try:
                     val = float(str(rows[row_idx][col_idx]).replace(",", ""))
                     col_data.append(val)
@@ -225,9 +311,22 @@ def _analyze_pdf_table(table, page_idx: int, table_idx: int) -> dict:
                     pass
 
             if col_data:
-                col_sum = sum(col_data)
-                col_name = str(rows[0][col_idx]) if col_idx < len(rows[0]) else f"Col{col_idx}"
-                column_sums[col_name] = col_sum
+                calculated_sum = sum(col_data)
+                try:
+                    stated_sum = float(str(rows[sum_row_idx][col_idx]).replace(",", ""))
+                except (ValueError, IndexError, AttributeError):
+                    stated_sum = None
+
+                column_analysis[col_name] = {
+                    "calculated_sum": calculated_sum,
+                    "stated_sum": stated_sum,
+                    "is_correct": stated_sum == calculated_sum if stated_sum is not None else None,
+                }
+
+                if stated_sum is not None and stated_sum != calculated_sum:
+                    errors.append(
+                        f"Column '{col_name}': Expected {calculated_sum}, got {stated_sum}"
+                    )
 
     except Exception as e:
         errors.append(str(e))
@@ -235,6 +334,6 @@ def _analyze_pdf_table(table, page_idx: int, table_idx: int) -> dict:
     return {
         "table_index": f"p{page_idx}_t{table_idx}",
         "has_errors": len(errors) > 0,
-        "column_sums": column_sums,
+        "column_sums": column_analysis,
         "errors": errors,
     }

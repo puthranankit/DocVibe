@@ -29,11 +29,18 @@ class AnalysisResult(Base):
 
 
 # Pydantic models (for API requests/responses)
+class ColumnSumAnalysis(BaseModel):
+    """Analysis of a single column's sum"""
+    calculated_sum: float
+    stated_sum: Optional[float]
+    is_correct: Optional[bool]
+
+
 class TableAnalysis(BaseModel):
     """Analysis result for a single table"""
-    table_index: int
+    table_index: int | str
     has_errors: bool
-    column_sums: dict[str, Optional[float]]
+    column_sums: dict[str, ColumnSumAnalysis]
     errors: list[str]
 
 
