@@ -12,6 +12,16 @@ from docx.table import Table as DocxTable
 import fitz  # PyMuPDF
 
 
+# Keywords to detect total/sum rows
+SUM_KEYWORDS = {"sum", "total", "grand total", "subtotal", "net total", "overall"}
+
+
+def _is_sum_row(text: str) -> bool:
+    """Check if text contains any sum-related keywords"""
+    text_lower = text.lower().strip()
+    return any(keyword in text_lower for keyword in SUM_KEYWORDS)
+
+
 def analyze_docx(file_path: str) -> dict:
     """
     Analyze a .docx file for table calculations.
@@ -60,10 +70,10 @@ def _analyze_docx_table(table: DocxTable, table_idx: int) -> dict:
                 "errors": ["Table too small to analyze"],
             }
 
-        # Find the "Sum" row (case-insensitive)
+        # Find the sum row using keywords
         sum_row_idx = None
         for idx, row in enumerate(rows):
-            if any("sum" in cell.lower() for cell in row):
+            if any(_is_sum_row(cell) for cell in row):
                 sum_row_idx = idx
                 break
 
@@ -72,7 +82,7 @@ def _analyze_docx_table(table: DocxTable, table_idx: int) -> dict:
                 "table_index": table_idx,
                 "has_errors": False,
                 "column_sums": {},
-                "errors": ["No 'Sum' row found in table"],
+                "errors": ["No sum/total row found in table"],
             }
 
         # Analyze each column
@@ -169,11 +179,11 @@ def _analyze_xlsx_sheet(sheet, sheet_idx: int, sheet_name: str) -> list[dict]:
                 "errors": ["Sheet too small to analyze"],
             }]
 
-        # Find the "Sum" row (case-insensitive)
+        # Find the sum row using keywords
         sum_row_idx = None
         for row_idx in range(1, max_row + 1):
             first_cell = sheet.cell(row_idx, 1).value
-            if first_cell and "sum" in str(first_cell).lower():
+            if first_cell and _is_sum_row(str(first_cell)):
                 sum_row_idx = row_idx
                 break
 
@@ -182,7 +192,7 @@ def _analyze_xlsx_sheet(sheet, sheet_idx: int, sheet_name: str) -> list[dict]:
                 "table_index": sheet_idx,
                 "has_errors": False,
                 "column_sums": {},
-                "errors": ["No 'Sum' row found"],
+                "errors": ["No sum/total row found"],
             }]
 
         # Analyze each column
@@ -283,7 +293,7 @@ def _analyze_pdf_table(table, page_idx: int, table_idx: int) -> dict:
         # Find the "Sum" row (case-insensitive)
         sum_row_idx = None
         for idx, row in enumerate(rows):
-            if any("sum" in str(cell).lower() for cell in row):
+            if any(_is_sum_row(str(cell)) for cell in row):
                 sum_row_idx = idx
                 break
 
@@ -292,7 +302,7 @@ def _analyze_pdf_table(table, page_idx: int, table_idx: int) -> dict:
                 "table_index": f"p{page_idx}_t{table_idx}",
                 "has_errors": False,
                 "column_sums": {},
-                "errors": ["No 'Sum' row found"],
+                "errors": ["No sum/total row found"],
             }
 
         # Extract numeric columns and check sums
