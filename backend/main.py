@@ -4,6 +4,12 @@ DocVibe FastAPI Backend
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from models import create_tables
+from routes.documents import router as documents_router
+
+# Initialize database tables
+create_tables()
+
 app = FastAPI(title="DocVibe API", version="0.1.0")
 
 # CORS middleware for frontend communication
@@ -14,6 +20,9 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# Register routes
+app.include_router(documents_router)
 
 
 @app.get("/health")
